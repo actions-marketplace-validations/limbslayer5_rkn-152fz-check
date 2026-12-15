@@ -1,8 +1,21 @@
-import { DISCLAIMER } from './rules.mjs';
+import { readFileSync } from 'node:fs';
+import { DISCLAIMER, FOREIGN_SERVICES, shouldFail } from './rules.mjs';
+import {
+  htmlText, markdownText, normalizeArtifactUri, reportDocument, tableCell, targetLabel, topFindings, validateResult,
+} from './print.mjs';
 
+export { normalizeArtifactUri };
+
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+export const TOOL_VERSION = pkg.version || '1.0.1';
 export const SITE_URL = 'https://audit152fz.ru/';
 export const BOT_HANDLE = '@audit152fz_ru_bot';
 export const BOT_URL = 'https://t.me/audit152fz_ru_bot';
+const PRICING = `${SITE_URL}#pricing`;
+const CHAT = `${BOT_URL}?start=oss_cli`;
+const TRIAL = 'Пробный разбор 1 990 ₽';
+const CREDIT = 'Зачтём 100% стоимости разбора, если закажете Фикс-пак за 14 900 ₽.';
+const OFFER = 'Подготовим правки за 48 часов';
 
 export function summarizeResults(results) {
   const s = { targets: results.length, total: 0, critical: 0, high: 0, medium: 0, low: 0 };
@@ -16,15 +29,15 @@ export function summarizeResults(results) {
   return s;
 }
 
-export function formatText(results) {
+export function formatText(results, { whiteLabel = false } = {}) {
   const s = summarizeResults(results);
   const lines = [
-    `rkn-152fz-check — проверено целей: ${s.targets}, найдено признаков риска: ${s.total} (critical: ${s.critical}, high: ${s.high}, medium: ${s.medium}, low: ${s.low})`,
+    `${whiteLabel ? 'Проверка по 152-ФЗ' : `rkn-152fz-check v${TOOL_VERSION}`} — проверено целей: ${s.targets}, найдено признаков риска: ${s.total} (critical: ${s.critical}, high: ${s.high}, medium: ${s.medium}, low: ${s.low})`,
   ];
   for (const r of results) {
     lines.push('', `Цель: ${r.target} (уровень: ${r.riskLevel}, признаков: ${r.total})`);
     if (!r.findings.length) {
-      lines.push('  OK — в статическом HTML явных технических признаков риска 152-ФЗ не найдено.');
+      lines.push('  OK — в статическом коде явных технических признаков риска 152-ФЗ не найдено.');
       continue;
     }
     for (const f of r.findings) {
@@ -34,19 +47,20 @@ export function formatText(results) {
       lines.push(`    Что сделать: ${f.fix}`);
     }
   }
-  lines.push(
-    '',
-    `Примечание: ${DISCLAIMER}`,
-    `Полная браузерная проверка (включая динамические сетевые запросы JS) и готовые патчи: ${SITE_URL}`,
-    `Быстрая проверка домена в Telegram: ${BOT_HANDLE} (${BOT_URL})`,
-  );
+  lines.push('', `Примечание: ${DISCLAIMER}`);
+  if (!whiteLabel) {
+    lines.push(
+      `Полная браузерная проверка (включая динамические сетевые запросы JS) и готовые патчи: ${SITE_URL}`,
+      `Быстрая проверка домена в Telegram: ${BOT_HANDLE} (${BOT_URL})`,
+    );
+  }
   return lines.join('\n');
 }
 
-export function formatMarkdown(results) {
+export function formatMarkdown(results, { whiteLabel = false } = {}) {
   const s = summarizeResults(results);
   const lines = [
-    '## Сводка проверки 152-ФЗ (`rkn-152fz-check`)',
+    whiteLabel ? '## Сводка проверки 152-ФЗ' : `## Сводка проверки 152-ФЗ (\`rkn-152fz-check\` v${TOOL_VERSION})`,
     '',
     '| Целей | Всего признаков | Critical | High | Medium | Low |',
     '|---:|---:|---:|---:|---:|---:|',
@@ -54,39 +68,206 @@ export function formatMarkdown(results) {
     '',
   ];
   for (const r of results) {
-    lines.push(`### ${r.target}`);
+    lines.push(`### ${markdownText(targetLabel(r.target))}`);
     if (!r.findings.length) {
-      lines.push('', 'В статическом HTML явных технических признаков риска 152-ФЗ не найдено.', '');
+      lines.push('', 'В статическом коде явных технических признаков риска 152-ФЗ не найдено.', '');
       continue;
     }
     lines.push('', '| Уровень | Правило | Строка | Ориентир | Описание |', '|---|---|---:|---|---|');
-    const esc = v => String(v || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
     for (const f of r.findings) {
-      lines.push(`| ${f.severity} | \`${f.ruleId}\` | ${f.line} | ${esc(f.article)} | ${esc(f.title)} |`);
+      lines.push(`| ${markdownText(f.severity)} | \`${markdownText(f.ruleId)}\` | ${markdownText(f.line)} | ${markdownText(f.article)} | ${markdownText(f.title)} |`);
     }
     lines.push('');
   }
-  lines.push(
-    `> ${DISCLAIMER}`,
-    `> Полная браузерная проверка динамических запросов и готовый комплект исправлений: [${SITE_URL}](${SITE_URL}) · Telegram-бот: [${BOT_HANDLE}](${BOT_URL})`,
-  );
+  lines.push(`> ${DISCLAIMER}`);
+  if (!whiteLabel && s.total > 0) {
+    lines.push('', `> **${OFFER}.** [${TRIAL}](${PRICING}). ${CREDIT} Напишите в [${BOT_HANDLE}](${CHAT}). Всё обсудим в переписке.`);
+  }
   return lines.join('\n');
 }
 
-export function formatReport(results, format = 'text') {
+const LEVELS = { critical: 'Критический', high: 'Высокий', medium: 'Средний', low: 'Низкий' };
+
+function findingCard(f) {
+  return `<article data-level="${htmlText(f.severity)}">
+  <div class="location"><strong>${htmlText(LEVELS[f.severity])} риск</strong> · Строка ${htmlText(f.line)} · <code>${htmlText(f.ruleId)}</code></div>
+  <h3>${htmlText(f.title)}</h3>
+  <p>${htmlText(f.details)}</p>
+  <p class="fix"><strong>Как исправить</strong> ${htmlText(f.fix)}</p>
+  <p class="reference">${htmlText(f.article)}</p>
+</article>`;
+}
+
+export function formatHtml(results, { whiteLabel = false } = {}) {
+  const summary = summarizeResults(results);
+  return reportDocument(results, summary, LEVELS, findingCard, {
+    lang: 'ru', title: 'Проверка сайта по 152-ФЗ', subtitle: 'Технический отчёт · HTML, CSS и JavaScript',
+    totals: `Проверено страниц и файлов: ${summary.targets} · Признаков риска: ${summary.total}`,
+    empty: 'Нет файлов или страниц для проверки.',
+    clean: 'В статическом коде признаков риска не обнаружено.',
+    scope: DISCLAIMER,
+    offer: !whiteLabel && summary.total > 0
+      ? `<aside><h2>${OFFER}</h2><p><a href="${PRICING}">${TRIAL}</a>. ${CREDIT}</p><p>Напишите в <a href="${CHAT}">${BOT_HANDLE}</a>. Всё обсудим в переписке.</p></aside>`
+      : '',
+  });
+}
+
+function sarifLevel(severity) {
+  if (severity === 'critical' || severity === 'high') return 'error';
+  if (severity === 'medium') return 'warning';
+  return 'note';
+}
+
+const CONSENT = `<label>
+  <input type="checkbox" name="pdn_consent" required>
+  Даю согласие на обработку персональных данных
+</label>
+<a href="/consent-pdn.html">Текст согласия</a>
+<a href="/privacy.html">Политика обработки персональных данных</a>`;
+
+// Примеры не копируют содержимое формы, адреса с параметрами или значения полей.
+function fixExample(f) {
+  if (f.ruleId.startsWith('form-') && f.ruleId.endsWith('-consent')) return CONSENT;
+  if (f.ruleId === 'form-consent-not-required') return CONSENT;
+  if (f.ruleId === 'form-missing-policy-link' || f.ruleId === 'missing-privacy-policy') {
+    return '<a href="/privacy.html">Политика обработки персональных данных</a>';
+  }
+  if (f.ruleId === 'foreign-form') return '<form method="post" action="/requests">';
+  if (f.ruleId === 'foreign-captcha') {
+    return '<input type="text" name="website_check" hidden tabindex="-1" autocomplete="off">';
+  }
+  if (f.ruleId === 'foreign-crm-widget') return '<a href="/contacts/">Написать в поддержку</a>';
+  return '';
+}
+
+// Для трекеров показываем удаляемое подключение без идентификаторов клиента.
+const LOADERS = {
+  'foreign-analytics-ga': 'www.google-analytics.com/analytics.js',
+  'foreign-gtm': 'www.googletagmanager.com/gtm.js',
+  'foreign-ads-google': 'www.googleadservices.com/pagead/conversion.js',
+  'foreign-meta-pixel': 'connect.facebook.net/en_US/fbevents.js',
+  'foreign-session-replay': 'static.hotjar.com/c/hotjar.js',
+};
+
+export function formatPrComment(results, { whiteLabel = false, failOn, baseDir } = {}) {
+  const top = topFindings(results, Object.keys(LEVELS), baseDir);
+  const summary = summarizeResults(results);
+  if (!summary.targets) return '## Проверка 152-ФЗ · `⚪ НЕТ ФАЙЛОВ И СТРАНИЦ`';
+  const badge = shouldFail(results, failOn) ? '❌ FAIL' : '✅ PASS';
+  const lines = [
+    `## Проверка 152-ФЗ · \`${badge}\``,
+    `Проверено страниц и файлов: ${summary.targets} · Замечаний: ${summary.total} · Критических: ${summary.critical}`,
+  ];
+  if (!top.length) return lines.join('\n\n');
+  lines.push('', '| Риск | Правило | Всего | Первый пример |', '|---|---|---:|---|');
+  for (const { target, finding: f, count } of top) {
+    lines.push(`| ${LEVELS[f.severity]} | ${tableCell(f.ruleId)} | ${count} | ${tableCell(target)}:${f.line} |`);
+  }
+  const first = top[0].finding;
+  lines.push('', `**${tableCell(first.title)}**`, '', markdownText(first.fix));
+  const example = fixExample(first);
+  if (Object.hasOwn(LOADERS, first.ruleId)) {
+    const loader = first.ruleId === 'foreign-session-replay' && first.title.includes('clarity.ms')
+      ? 'www.clarity.ms/tag/' : LOADERS[first.ruleId];
+    lines.push('', 'Удалите загрузчик и связанный код инициализации. Пример без параметров проекта.',
+      '```diff', `- <script src="https://${loader}"></script>`, '```');
+  } else if (example) {
+    lines.push('', 'Пример для первой строки таблицы. Проверьте адреса и обработку на сервере.', '```html', example, '```');
+    if (first.ruleId === 'foreign-captcha') {
+      lines.push('Удалите внешний виджет. На сервере отклоняйте заявки с заполненным website_check и ограничьте частоту отправки.');
+    }
+  }
+  if (!whiteLabel) lines.push('', `[Получить полный Фикс-пак с готовыми правками](${PRICING})`);
+  return lines.join('\n');
+}
+
+const LAW = 'https://www.consultant.ru/document/cons_doc_LAW_61801/';
+
+function ruleDescriptor(f) {
+  const service = FOREIGN_SERVICES.find(s => s.id === f.ruleId);
+  let helpUri = LAW;
+  if (f.ruleId.includes('policy')) helpUri += 'eeeebe22bf738fd65bb66b95cc278911ae2525ee/';
+  else if (f.ruleId.includes('consent')) helpUri += '6c94959bc017ac80140621762d2ac59f6006b08c/';
+  else if (service) helpUri += 'e4ebbe1780de623c7cf32a59ca82a7bb523a25dd/';
+  const title = service?.service || f.title.replace(/^Форма #\d+: /, '');
+  return {
+    id: f.ruleId,
+    shortDescription: { text: title },
+    fullDescription: { text: `${service?.details || title} (${f.article})` },
+    help: { text: service?.fix || f.fix },
+    helpUri,
+    defaultConfiguration: { level: sarifLevel(service?.severity || f.severity) },
+  };
+}
+
+export function formatSarif(results, { whiteLabel = false, baseDir } = {}) {
+  if (!Array.isArray(results)) throw new TypeError('Ожидается массив результатов проверки.');
+  const indices = new Map();
+  const rules = [];
+  const sarifResults = [];
+  for (const result of results) {
+    validateResult(result, Object.keys(LEVELS));
+    const uri = normalizeArtifactUri(result.target, baseDir);
+    for (const f of result.findings) {
+      if (!indices.has(f.ruleId)) {
+        indices.set(f.ruleId, rules.length);
+        rules.push(ruleDescriptor(f));
+      }
+      sarifResults.push({
+        ruleId: f.ruleId,
+        ruleIndex: indices.get(f.ruleId),
+        level: sarifLevel(f.severity),
+        message: { text: `${f.title}. ${f.fix}` },
+        locations: [{
+          physicalLocation: {
+            artifactLocation: { uri },
+            region: { startLine: f.line },
+          },
+        }],
+        properties: { severity: f.severity, category: f.category, article: f.article },
+      });
+    }
+  }
+
+  return JSON.stringify({
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'rkn-152fz-check',
+            version: TOOL_VERSION,
+            ...(whiteLabel ? {} : { informationUri: SITE_URL }),
+            rules,
+          },
+        },
+        results: sarifResults,
+        properties: {
+          disclaimer: DISCLAIMER,
+          ...(whiteLabel ? {} : { webScanner: SITE_URL, telegramBot: BOT_URL }),
+        },
+      },
+    ],
+  }, null, 2);
+}
+
+export function formatReport(results, format = 'text', options = {}) {
   const fmt = String(format || 'text').toLowerCase();
   if (fmt === 'json') {
     return JSON.stringify({
       tool: 'rkn-152fz-check',
-      version: '1.0.0',
+      version: TOOL_VERSION,
       disclaimer: DISCLAIMER,
       summary: summarizeResults(results),
       results,
-      webScanner: SITE_URL,
-      telegramBot: BOT_URL,
+      ...(options.whiteLabel ? {} : { webScanner: SITE_URL, telegramBot: BOT_URL }),
     }, null, 2);
   }
-  if (fmt === 'markdown' || fmt === 'md') return formatMarkdown(results);
-  if (fmt === 'text') return formatText(results);
-  throw new Error(`Неподдерживаемый формат "${format}". Допустимо: text, json, markdown.`);
+  if (fmt === 'pr-comment') return formatPrComment(results, options);
+  if (fmt === 'html') return formatHtml(results, options);
+  if (fmt === 'sarif') return formatSarif(results, options);
+  if (fmt === 'markdown' || fmt === 'md' || fmt === 'summary') return formatMarkdown(results, options);
+  if (fmt === 'text') return formatText(results, options);
+  throw new Error(`Неподдерживаемый формат "${format}". Допустимо: text, json, markdown, md, summary, html, pr-comment, sarif.`);
 }
