@@ -33,6 +33,23 @@ npx --yes github:limbslayer5/rkn-152fz-check --file ./dist/index.html --format m
 npx --yes github:limbslayer5/rkn-152fz-check --file ./dist --format json --out report-152fz.json --fail-on high
 npx --yes github:limbslayer5/rkn-152fz-check --file ./dist --format sarif --out privacy.sarif
 npx --yes github:limbslayer5/rkn-152fz-check --file ./dist --format pr-comment --white-label --out comment.md
+npx --yes github:limbslayer5/rkn-152fz-check --verify-license "$RKN_LICENSE_KEY"
+```
+
+### Пример реального вывода CLI
+
+```text
+rkn-152fz-check v2.0.0 — проверено целей: 1, найдено признаков риска: 5 | Оценка 26/100 (Грейд F, critical: 3, high: 2, medium: 0, low: 0)
+
+Цель: https://example-shop.ru/ (уровень: critical, признаков: 5)
+  [CRITICAL] foreign-gtm (строка 6) — Google Tag Manager (googletagmanager.com)
+    Ориентир: 152-ФЗ ст. 12, ст. 18 ч. 5 · 420-ФЗ
+  [CRITICAL] form-missing-consent (строка 24) — Форма #1: нет отдельного чекбокса согласия на ПДн (156-ФЗ)
+
+--- Pro CI/CD (ключ RKN1) и готовые правки за 48 часов ---
+Сводка рисков: critical=3, high=2 (Оценка 26/100, Грейд F).
+Ключ RKN1 (--license-key / RKN_LICENSE_KEY) открывает: батч до 100 страниц/sitemap, полный набор примеров правок и брендированные White-Label HTML/PDF отчёты для клиентов студий.
+  • Пробный разбор 1 990 ₽ (100% зачёт в Фикс-пак 14 900 ₽) и лицензии CI/CD (счёт ИП + ЭДО Контур.Диадок): https://audit152fz.ru/#pricing
 ```
 
 ### Отчёт для клиента
@@ -51,23 +68,31 @@ npx --yes github:limbslayer5/rkn-152fz-check --file ./dist --format html --white
 - `1`: найдены признаки риска уровня `--fail-on` и выше (`critical` / `high` / `medium` / `low` / `none`).
 - `2`: ошибка параметров запуска или сетевого запроса.
 
-## Проверка для агентств
+## Проверка для агентств и Open-Core границы
 
-Передайте сканеру карту сайта (файлом или ссылкой) либо текстовый файл, где в каждой строке один публичный URL. Пустые строки и строки с `#` в начале он пропустит, а повторы одной страницы с разными якорями посчитает один раз.
+В бесплатном MIT-режиме CLI и GitHub Action проверяют до **5 страниц** за пакетный запуск (`--sitemap` / `--urls`), показывают до **2 примеров правил** по `--suggest-fixes`, а `--white-label` убирает ссылки сервиса из логов CI/SARIF/HTML.
+
+Подписанный офлайн-ключ **`RKN1`** (`--license-key` или `RKN_LICENSE_KEY`) открывает:
+- пакетный обход до **100 страниц** (`--max-pages 100`) по sitemap или списку доменов;
+- брендированные клиентские HTML/PDF-отчёты (`--brand-name`, `--brand-logo`, `--client-name`);
+- полный набор примеров `--suggest-fixes` для всех сработавших правил.
 
 ```sh
-npx --yes github:limbslayer5/rkn-152fz-check --sitemap https://example.org/sitemap.xml --max-pages 10 --suggest-fixes --format html --out audit.html
+# Бесплатная CI-проверка (до 5 страниц, превью 2 правил)
+npx --yes github:limbslayer5/rkn-152fz-check --sitemap https://example.org/sitemap.xml --max-pages 5 --suggest-fixes --format html --out audit.html
 npx --yes github:limbslayer5/rkn-152fz-check --sitemap sitemap.xml --format html --out review.html
-npx --yes github:limbslayer5/rkn-152fz-check --urls urls.txt --brand-name "Студия Маяк" --brand-logo studio.png --client-name "Книжная лавка" --suggest-fixes --format html --out client.html
+
+# Брендированный клиентский отчёт студии (с подписанным ключом RKN1)
+npx --yes github:limbslayer5/rkn-152fz-check --urls urls.txt --max-pages 50 --license-key "$RKN_LICENSE_KEY" --brand-name "Студия Маяк" --brand-logo studio.png --client-name "Книжная лавка" --suggest-fixes --format html --out client.html
 ```
 
-Чтобы получить PDF, откройте отчёт, выберите «Печать / Сохранить в PDF» и отключите колонтитулы, иначе в файл попадёт локальный путь. С `--brand-name` в отчёте будет бренд агентства, а не наш. Логотип можно взять из локального PNG или JPEG до 512 КиБ, он встроится прямо в отчёт.
+Чтобы получить PDF, откройте отчёт, выберите «Печать / Сохранить в PDF» и отключите колонтитулы, иначе в файл попадёт локальный путь. С `--license-key` и `--brand-name` в отчёте будет бренд агентства, а не наш. Логотип можно взять из локального PNG или JPEG до 512 КиБ, он встроится прямо в отчёт.
 
-По умолчанию проверяется до 10 страниц, максимум 100. Карт читается не больше 16, вложенность индексов до трёх уровней. Локальный индекс может ссылаться на XML в своей папке или на публичные адреса HTTP(S). Перед каждым запросом проверяются DNS и редиректы, частные адреса блокируются, на ответ даётся 15 секунд. Страницы, которые не открылись, попадают в отдельный блок. Параметры и якоря ссылок в HTML и отчётах для CI скрыты. `--allow-private` нужен только для доверенных локальных стендов.
+По умолчанию в бесплатном режиме проверяется до **5 страниц** (с ключом `--license-key` — до **100 страниц**). Карт читается не больше 16, вложенность индексов до трёх уровней. Локальный индекс может ссылаться на XML в своей папке или на публичные адреса HTTP(S). Перед каждым запросом проверяются DNS и редиректы, частные адреса блокируются, на ответ даётся 15 секунд. Страницы, которые не открылись, попадают в отдельный блок. Параметры и якоря ссылок в HTML и отчётах для CI скрыты. `--allow-private` нужен только для доверенных локальных стендов.
 
-`--suggest-fixes` добавляет к поддерживаемым правилам короткий пример исправления во всех форматах отчёта. Файлы сайта сканер не трогает, так что сверьте пример со своей разметкой. [Проверка за 1 990 ₽](https://audit152fz.ru/#pricing) на 100% засчитывается в стоимость пакета правок за 14 900 ₽ с повторной проверкой за 48 часов. [Написать боту](https://t.me/audit152fz_ru_bot?start=oss_cli).
+`--suggest-fixes` добавляет до 2 примеров правил в бесплатном режиме (полный набор — с ключом `--license-key`). Файлы сайта сканер не трогает, так что сверьте пример со своей разметкой. [Проверка за 1 990 ₽](https://audit152fz.ru/#pricing) на 100% засчитывается в стоимость пакета правок за 14 900 ₽ с повторной проверкой за 48 часов. [Написать боту](https://t.me/audit152fz_ru_bot?start=oss_cli).
 
-Для GitHub Actions достаточно добавить `suggest-fixes: 'true'` в блок `with`. Код выхода зависит от порога `--fail-on`. Если страницу не удалось проверить, код выхода равен 2 даже при `--fail-on none`.
+Для GitHub Actions добавьте `suggest-fixes: 'true'` (и при необходимости `license-key: ${{ secrets.RKN_LICENSE_KEY }}`) в блок `with`. Код выхода зависит от порога `--fail-on`. Если страницу не удалось проверить, код выхода равен 2 даже при `--fail-on none`.
 
 ## GitLab CI и Bitbucket Pipelines
 

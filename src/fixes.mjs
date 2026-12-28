@@ -74,28 +74,44 @@ const examples = {
   ],
 };
 
+import { BOT_CLI_URL, FREE_FIX_PREVIEW_LIMIT, SITE_PRICING_URL } from './license.mjs';
+
 export const intro = 'До → После. По одному примеру на правило. Замените адреса на свои, укажите действующую политику вместо privacy.example.org и проверьте обработку на сервере. Файлы не изменены.';
 export const before = 'До';
 export const after = 'После';
 
-export function suggestions(results) {
+export function suggestions(results, { maxExamples = Infinity } = {}) {
   const matched = new Map();
   for (const { findings } of results) {
     for (const { ruleId } of findings) {
-      if (Object.hasOwn(examples, ruleId)) matched.set(ruleId, examples[ruleId]);
+      if (Object.hasOwn(examples, ruleId) && !matched.has(ruleId)) {
+        if (matched.size >= maxExamples) break;
+        matched.set(ruleId, examples[ruleId]);
+      }
     }
+    if (matched.size >= maxExamples) break;
   }
   return matched;
 }
 
-export function appendSuggestions(lines, results, markdown = false) {
-  const items = suggestions(results);
-  if (!items.size) return;
+export function appendSuggestions(lines, results, markdown = false, { licensed = false, whiteLabel = false } = {}) {
+  const allMatched = suggestions(results);
+  if (!allMatched.size) return;
+  const items = licensed ? allMatched : suggestions(results, { maxExamples: FREE_FIX_PREVIEW_LIMIT });
   lines.push('', intro);
   for (const [id, [oldCode, newCode]] of items) {
     lines.push('', markdown ? '**' + id + '**' : id);
     if (markdown) lines.push('```text');
     lines.push(before + ': ' + oldCode, after + ': ' + newCode);
     if (markdown) lines.push('```');
+  }
+  const hidden = allMatched.size - items.size;
+  if (hidden > 0 && !whiteLabel) {
+    lines.push(
+      '',
+      markdown
+        ? `> Показано ${items.size} из ${allMatched.size} примеров правил (бесплатный режим CLI). Полный набор примеров и White-Label отчёты открывает ключ \`RKN1\` или [Фикс-пак 152-ФЗ (пробный разбор 1 990 ₽ с 100% зачётом)](${SITE_PRICING_URL}) · [Бот](${BOT_CLI_URL}).`
+        : `Показано ${items.size} из ${allMatched.size} примеров правил (бесплатный режим CLI). Полный набор открывает ключ RKN1 (--license-key) или Фикс-пак 152-ФЗ: ${SITE_PRICING_URL} (${BOT_CLI_URL}).`,
+    );
   }
 }

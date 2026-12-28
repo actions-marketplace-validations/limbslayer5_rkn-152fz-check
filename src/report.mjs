@@ -4,6 +4,7 @@ import { DISCLAIMER, FOREIGN_SERVICES, shouldFail } from './rules.mjs';
 import {
   htmlText, markdownText, normalizeArtifactUri, reportDocument, tableCell, targetLabel, topFindings, validateResult,
 } from './print.mjs';
+import { isLicensedOptions } from './license.mjs';
 
 export { normalizeArtifactUri };
 
@@ -32,13 +33,18 @@ export function summarizeResults(results) {
     s.medium += r.counts.medium;
     s.low += r.counts.low;
   }
+  const penalty = s.critical * 18 + s.high * 10 + s.medium * 5 + s.low * 2;
+  s.score = Math.max(0, 100 - penalty);
+  s.grade = s.score >= 90 ? 'A' : s.score >= 75 ? 'B' : s.score >= 60 ? 'C' : s.score >= 40 ? 'D' : 'F';
+  s.riskLevel = s.critical > 0 ? 'critical' : s.high > 0 ? 'high' : s.medium > 0 ? 'medium' : s.total > 0 ? 'low' : 'clean';
   return s;
 }
 
-export function formatText(results, { whiteLabel = false, suggestFixes = false } = {}) {
+export function formatText(results, { whiteLabel = false, suggestFixes = false, licensed = false, licenseKey = '' } = {}) {
+  const isLicensed = isLicensedOptions({ licensed, licenseKey });
   const s = summarizeResults(results);
   const lines = [
-    `${whiteLabel ? 'Проверка по 152-ФЗ' : `rkn-152fz-check v${TOOL_VERSION}`} — проверено целей: ${s.targets}, найдено признаков риска: ${s.total} (critical: ${s.critical}, high: ${s.high}, medium: ${s.medium}, low: ${s.low})`,
+    `${whiteLabel ? 'Проверка по 152-ФЗ' : `rkn-152fz-check v${TOOL_VERSION}`} — проверено целей: ${s.targets}, найдено признаков риска: ${s.total} | Оценка ${s.score}/100 (Грейд ${s.grade}, critical: ${s.critical}, high: ${s.high}, medium: ${s.medium}, low: ${s.low})`,
   ];
   for (const r of results) {
     lines.push('', `Цель: ${whiteLabel ? targetLabel(r.target) : r.target} (уровень: ${r.riskLevel}, признаков: ${r.total})`);
@@ -54,18 +60,29 @@ export function formatText(results, { whiteLabel = false, suggestFixes = false }
     }
   }
   lines.push('', `Примечание: ${DISCLAIMER}`);
-  if (suggestFixes) appendSuggestions(lines, results);
+  if (suggestFixes) appendSuggestions(lines, results, false, { licensed: isLicensed, whiteLabel });
   if (suggestFixes && !whiteLabel && s.total) lines.push('', 'Полный пакет правок за 48 часов включает повторную проверку.');
-  if (!whiteLabel) {
+  if (!whiteLabel && !isLicensed) {
+    if (s.total > 0) {
+      lines.push(
+        '',
+        '--- Pro CI/CD (ключ RKN1) и готовые правки по 152-ФЗ за 48 часов ---',
+        `Сводка рисков: critical=${s.critical}, high=${s.high} (Оценка ${s.score}/100, Грейд ${s.grade}). Ориентир: 152-ФЗ, 156-ФЗ, 420-ФЗ (ст. 13.11 КоАП РФ).`,
+        'Ключ RKN1 (--license-key / RKN_LICENSE_KEY) открывает: батч до 100 страниц/sitemap, полный набор примеров правок и брендированные White-Label HTML/PDF отчёты для клиентов студий.',
+        `  • ${TRIAL} (100% зачёт в Фикс-пак 14 900 ₽) и лицензии CI/CD (счёт ИП УСН 6% + ЭДО Контур.Диадок): ${PRICING}`,
+      );
+    }
     lines.push(
       `Полная браузерная проверка (включая динамические сетевые запросы JS) и готовые патчи: ${SITE_URL}`,
       `Быстрая проверка домена в Telegram: ${BOT_HANDLE} (${BOT_URL})`,
     );
   }
-  return lines.join('\n');
+  const out = lines.join('\n');
+  return whiteLabel ? redactPublisher(out) : out;
 }
 
-export function formatMarkdown(results, { whiteLabel = false, suggestFixes = false } = {}) {
+export function formatMarkdown(results, { whiteLabel = false, suggestFixes = false, licensed = false, licenseKey = '' } = {}) {
+  const isLicensed = isLicensedOptions({ licensed, licenseKey });
   const s = summarizeResults(results);
   const lines = [
     whiteLabel ? '## Сводка проверки 152-ФЗ' : `## Сводка проверки 152-ФЗ (\`rkn-152fz-check\` v${TOOL_VERSION})`,
@@ -88,11 +105,12 @@ export function formatMarkdown(results, { whiteLabel = false, suggestFixes = fal
     lines.push('');
   }
   lines.push(`> ${DISCLAIMER}`);
-  if (suggestFixes) appendSuggestions(lines, results, true);
+  if (suggestFixes) appendSuggestions(lines, results, true, { licensed: isLicensed, whiteLabel });
   if (!whiteLabel && s.total > 0) {
     lines.push('', `> **${OFFER}.** [${TRIAL}](${PRICING}). ${CREDIT} В пакет входит повторная проверка. Напишите в [${BOT_HANDLE}](${CHAT}). Всё обсудим в переписке.`);
   }
-  return lines.join('\n');
+  const out = lines.join('\n');
+  return whiteLabel ? redactPublisher(out) : out;
 }
 
 const LEVELS = { critical: 'Критический', high: 'Высокий', medium: 'Средний', low: 'Низкий' };
@@ -108,7 +126,15 @@ function findingCard(f) {
 }
 
 export function formatHtml(results, options = {}) {
-  const whiteLabel = options.whiteLabel || options.brandName;
+  const isLicensed = isLicensedOptions(options);
+  const requestsAgencyBranding = Boolean(options.brandName || options.logo || options.brandLogo || options.clientName);
+  if (requestsAgencyBranding && !isLicensed) {
+    throw new Error(
+      'Брендированные агентские отчёты (--brand-name, --brand-logo, --client-name) требуют подписанный лицензионный ключ RKN1 (--license-key или RKN_LICENSE_KEY). '
+      + `Для чистых CI-отчётов без ссылок используйте --white-label, а для лицензии Pro/Агентство (счёт ИП + ЭДО Контур.Диадок): ${PRICING} (${CHAT}).`
+    );
+  }
+  const whiteLabel = Boolean(options.whiteLabel || (isLicensed && options.brandName));
   const summary = summarizeResults(results);
   const document = reportDocument(results, summary, LEVELS, findingCard, {
     client: 'Клиент', print: 'Печать / Сохранить в PDF', start: 'Начните отсюда',
@@ -120,14 +146,14 @@ export function formatHtml(results, options = {}) {
     targets: 'Страницы и файлы', page: 'Адрес', copy: 'Скопировать исправленный пример', copied: 'Скопировано',
     manual: 'Текст выделен. Нажмите Ctrl+C или ⌘C.',
     lang: 'ru', title: 'Проверка сайта по 152-ФЗ', subtitle: 'Технический отчёт · HTML, CSS и JavaScript',
-    totals: `Проверено страниц и файлов: ${summary.targets} · Признаков риска: ${summary.total}`,
+    totals: `Оценка: ${summary.score}/100 (Грейд ${summary.grade}) · Проверено страниц и файлов: ${summary.targets} · Признаков риска: ${summary.total}`,
     empty: 'Нет файлов или страниц для проверки.',
     clean: 'В статическом коде признаков риска не обнаружено.',
     scope: DISCLAIMER,
     offer: !whiteLabel && summary.total > 0
       ? `<aside><h2>${OFFER}</h2><p><a href="${PRICING}">${TRIAL}</a>. ${CREDIT} В пакет входит повторная проверка.</p><p>Напишите в <a href="${CHAT}">${BOT_HANDLE}</a>. Всё обсудим в переписке.</p></aside>`
       : '',
-  }, options);
+  }, { ...options, licensed: isLicensed, whiteLabel });
   return whiteLabel ? redactPublisher(document) : document;
 }
 
@@ -168,7 +194,8 @@ const LOADERS = {
   'foreign-session-replay': 'static.hotjar.com/c/hotjar.js',
 };
 
-export function formatPrComment(results, { whiteLabel = false, failOn, baseDir, suggestFixes = false, errors = [] } = {}) {
+export function formatPrComment(results, { whiteLabel = false, failOn, baseDir, suggestFixes = false, licensed = false, licenseKey = '', errors = [] } = {}) {
+  const isLicensed = isLicensedOptions({ licensed, licenseKey });
   const top = topFindings(results, Object.keys(LEVELS), baseDir);
   const summary = summarizeResults(results);
   if (!summary.targets && errors.length) return '## Проверка не завершена';
@@ -186,7 +213,7 @@ export function formatPrComment(results, { whiteLabel = false, failOn, baseDir, 
   const first = top[0].finding;
   lines.push('', `**${tableCell(first.title)}**`, '', markdownText(first.fix));
   if (suggestFixes) {
-    appendSuggestions(lines, results, true);
+    appendSuggestions(lines, results, true, { licensed: isLicensed, whiteLabel });
   } else {
     const example = fixExample(first);
     if (Object.hasOwn(LOADERS, first.ruleId)) {
@@ -203,7 +230,8 @@ export function formatPrComment(results, { whiteLabel = false, failOn, baseDir, 
   }
   if (suggestFixes && !whiteLabel) lines.push('', 'Полный пакет правок за 48 часов включает повторную проверку.');
   if (!whiteLabel) lines.push('', `[Получить полный Фикс-пак с готовыми правками](${PRICING})`);
-  return lines.join('\n');
+  const out = lines.join('\n');
+  return whiteLabel ? redactPublisher(out) : out;
 }
 
 const LAW = 'https://www.consultant.ru/document/cons_doc_LAW_61801/';
@@ -254,7 +282,7 @@ export function formatSarif(results, { whiteLabel = false, baseDir } = {}) {
     }
   }
 
-  return JSON.stringify({
+  const out = JSON.stringify({
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     version: '2.1.0',
     runs: [
@@ -275,13 +303,15 @@ export function formatSarif(results, { whiteLabel = false, baseDir } = {}) {
       },
     ],
   }, null, 2);
+  return whiteLabel ? redactPublisher(out) : out;
 }
 
 export function formatReport(results, format = 'text', options = {}) {
   const fmt = String(format || 'text').toLowerCase();
-  const whiteLabel = Boolean(options.whiteLabel || options.brandName);
+  const licensed = isLicensedOptions(options);
+  const whiteLabel = Boolean(options.whiteLabel || (licensed && options.brandName));
   const errors = options.errors ?? [];
-  const settings = { ...options, whiteLabel };
+  const settings = { ...options, licensed, whiteLabel };
   let output = render(results, fmt, settings);
   if (fmt === 'json' && (errors.length || options.truncated)) {
     const failures = errors.map(e => ({ target: targetLabel(e.target), message: e.message }));

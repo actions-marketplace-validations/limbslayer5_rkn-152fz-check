@@ -1,10 +1,23 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { publicUrl, readPublicUrl } from './network.mjs';
+import { BOT_CLI_URL, FREE_MAX_PAGES, LICENSED_MAX_PAGES, SITE_PRICING_URL } from './license.mjs';
 
-export function pageLimit(value = 10) {
-  if (!/^(?:[1-9]\d?|100)$/.test(String(value))) throw new Error('Укажите целое число от 1 до 100 для --max-pages');
-  return Number(value);
+export function pageLimit(value, { licensed = false } = {}) {
+  const cap = licensed ? LICENSED_MAX_PAGES : FREE_MAX_PAGES;
+  const effective = value === undefined ? cap : value;
+  if (!/^(?:[1-9]\d?|100)$/.test(String(effective))) {
+    throw new Error(`Укажите целое число от 1 до ${cap} для --max-pages`);
+  }
+  const num = Number(effective);
+  if (num > cap) {
+    throw new Error(
+      `Бесплатная версия CLI ограничена ${FREE_MAX_PAGES} страницами за прогон (запрошено ${num}). `
+      + `Передайте подписанный ключ --license-key (RKN1.*) для проверки до ${LICENSED_MAX_PAGES} страниц и агентских White-Label отчётов `
+      + `или закажите разбор/лицензию CI/CD (счёт ИП + ЭДО Контур.Диадок): ${SITE_PRICING_URL} (${BOT_CLI_URL})`
+    );
+  }
+  return num;
 }
 
 export async function readLocal(file, limit = 2 * 1024 * 1024) {
@@ -123,9 +136,9 @@ export async function readLogo(file) {
 }
 
 export async function collectUrls({
-  urls = [], urlsFile, sitemap, maxPages, allowPrivate = false, timeoutMs,
+  urls = [], urlsFile, sitemap, maxPages, allowPrivate = false, timeoutMs, licensed = false,
 }, read = readPublicUrl) {
-  const limit = pageLimit(maxPages);
+  const limit = pageLimit(maxPages, { licensed });
   const pages = new Set();
   const maps = new Set();
   const inputs = [];
