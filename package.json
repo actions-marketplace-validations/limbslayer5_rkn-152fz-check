@@ -1,7 +1,7 @@
 {
   "name": "rkn-152fz-check",
-  "version": "1.3.0",
-  "description": "Быстрая CLI-проверка и GitHub Action для технического самоаудита сайта по 152-ФЗ, 156-ФЗ и 420-ФЗ (SARIF 2.1.0, PR-комментарии, HTML/PDF) без внешних зависимостей.",
+  "version": "2.0.0",
+  "description": "Локальный бесплатный CLI-сканер и GitHub Action для техпроверки сайта по 152-ФЗ, 156-ФЗ и 420-ФЗ (SARIF 2.1.0, PR-комментарии, HTML/PDF) без внешних зависимостей.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://audit152fz.ru/",
@@ -18,13 +18,21 @@
     "156-fz",
     "156-фз",
     "420-fz",
+    "420-фз",
+    "23-fz",
     "rkn",
     "roskomnadzor",
+    "роскомнадзор",
+    "персональные-данные",
+    "tilda-152fz",
+    "bitrix-152fz",
     "privacy",
     "compliance",
     "sarif",
     "cli",
-    "github-action"
+    "github-action",
+    "pdn",
+    "cookie-consent"
   ],
   "bin": {
     "rkn-152fz-check": "./bin/rkn-152fz-check.mjs"
@@ -32,7 +40,8 @@
   "exports": {
     ".": "./src/scanner.mjs",
     "./rules": "./src/rules.mjs",
-    "./report": "./src/report.mjs"
+    "./report": "./src/report.mjs",
+    "./license": "./src/license.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

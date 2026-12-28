@@ -37,14 +37,24 @@ inputs:
     required: false
     default: 'false'
   suggest-fixes:
-    description: 'Добавить примеры правок в текст, Markdown, PR-комментарий и HTML.'
+    description: 'Добавить примеры правок (2 правила бесплатно; полный набор с license-key).'
     required: false
     default: 'false'
+  license-key:
+    description: 'Необязательный подписанный ключ RKN1 Pro/Агентство для расширенных примеров правок.'
+    required: false
+    default: ''
 outputs:
   findings-count:
     description: 'Общее количество найденных технических признаков риска.'
   critical-count:
     description: 'Количество критичных признаков.'
+  score:
+    description: 'Итоговая оценка соответствия от 0 до 100.'
+  grade:
+    description: 'Буквенный грейд проверки (A–F).'
+  risk-level:
+    description: 'Итоговый уровень риска: clean, low, medium, high или critical.'
   passed:
     description: '"true", если порог fail-on не превышен, иначе "false".'
   report-path:

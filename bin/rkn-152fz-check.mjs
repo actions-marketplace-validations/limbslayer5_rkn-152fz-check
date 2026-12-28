@@ -9,6 +9,15 @@ import { fileURLToPath } from 'node:url';
 import { filterResults, scanPath152Fz, scanUrl152Fz } from '../src/scanner.mjs';
 import { shouldFail } from '../src/rules.mjs';
 import { formatReport, redactPublisher, TOOL_VERSION } from '../src/report.mjs';
+import {
+  BOT_CLI_URL,
+  FREE_MAX_PAGES,
+  LICENSED_MAX_PAGES,
+  Q1_MIGRATION_URL,
+  SITE_PRICING_URL,
+  describeLicense,
+  verifyLicenseKey,
+} from '../src/license.mjs';
 
 const HELP = `rkn-152fz-check v${TOOL_VERSION} — быстрая техническая проверка сайта и бандлов по 152-ФЗ (без внешних зависимостей)
 
@@ -21,13 +30,15 @@ const HELP = `rkn-152fz-check v${TOOL_VERSION} — быстрая техниче
   --file <path>           Проверить локальный HTML/CSS/JS файл или каталог (можно повторять)
   --sitemap <url|файл>    Прочитать карту сайта в XML или индекс карт
   --urls <файл>           Прочитать по одному адресу из каждой строки
-  --max-pages <n>         Лимит страниц в пакете (1–100, по умолчанию 10)
-  --brand-name <название> Указать агентство и убрать рекламу сервиса
-  --brand-logo <файл>     Встроить локальный PNG или JPEG до 512 КиБ
-  --client-name <имя>     Указать клиента в HTML
+  --max-pages <n>         Лимит страниц в пакете (1–${FREE_MAX_PAGES} бесплатно; до ${LICENSED_MAX_PAGES} с --license-key)
+  --license-key <ключ>    Подписанный лицензионный ключ RKN1 Pro/Агентство (или env RKN_LICENSE_KEY)
+  --verify-license [ключ] Проверить ключ RKN1 офлайн и показать открытые лимиты
+  --brand-name <название> Указать агентство в HTML-отчёте (требует --license-key)
+  --brand-logo <файл>     Встроить локальный PNG или JPEG до 512 КиБ (требует --license-key)
+  --client-name <имя>     Указать клиента в HTML-отчёте (требует --license-key)
   --junit <файл>          Сохранить отчёт JUnit
   --badge-json <файл>     Сохранить JSON для значка Shields
-  --suggest-fixes         Показать двухстрочные примеры правок
+  --suggest-fixes         Показать примеры правок (2 правила бесплатно; полный набор с --license-key)
   --format <fmt>          text | json | markdown | sarif | pr-comment | html (по умолчанию: text)
                           Сокращения для Markdown: md, summary
   --fail-on <level>       critical | high | medium | low | none (по умолчанию: high)
@@ -49,6 +60,7 @@ const ALLOWED_FAIL_ON = new Set(['critical', 'high', 'medium', 'low', 'none']);
 const values = {
   '--urls': 'urlsFile', '--sitemap': 'sitemap', '--brand-name': 'brandName', '--brand-logo': 'brandLogo',
   '--client-name': 'clientName', '--junit': 'junit', '--badge-json': 'badgeJson', '--max-pages': 'maxPages',
+  '--license-key': 'licenseKey',
 };
 
 export function parseCliArgs(argv) {
@@ -63,9 +75,11 @@ export function parseCliArgs(argv) {
     timeoutMs: 15000,
     allowPrivate: false,
     whiteLabel: false,
+    licenseKey: process.env.RKN_LICENSE_KEY || '',
     help: false,
     version: false,
   };
+  let rawMaxPages;
   const takeValue = (i, flag) => {
     const val = argv[i + 1];
     if (val === undefined || val === '' || val.startsWith('-')) {
@@ -77,11 +91,20 @@ export function parseCliArgs(argv) {
     const a = argv[i];
     if (a === '-h' || a === '--help') opts.help = true;
     else if (a === '-v' || a === '--version') opts.version = true;
+    else if (a === '--verify-license') {
+      opts.verifyLicense = true;
+      const next = argv[i + 1];
+      if (next && !next.startsWith('-')) {
+        opts.licenseKey = next.trim();
+        i++;
+      }
+    }
     else if (a === '--suggest-fixes') opts.suggestFixes = true;
     else if (Object.hasOwn(values, a)) {
       const value = takeValue(i++, a).trim();
       if (!value) throw new Error('Пустое значение параметра ' + a);
-      opts[values[a]] = a === '--max-pages' ? pageLimit(value) : value;
+      if (a === '--max-pages') rawMaxPages = value;
+      else opts[values[a]] = value;
       if (a === '--brand-name') opts.whiteLabel = true;
     } else if (a === '--url') {
       const val = takeValue(i, '--url');
@@ -128,6 +151,17 @@ export function parseCliArgs(argv) {
       throw new Error(`Неизвестный параметр: ${a}`);
     }
   }
+  const lic = verifyLicenseKey(opts.licenseKey);
+  opts.licensed = lic.valid;
+  if (rawMaxPages !== undefined) {
+    opts.maxPages = pageLimit(rawMaxPages, { licensed: opts.licensed });
+  }
+  if ((opts.brandName || opts.brandLogo || opts.clientName) && !opts.licensed) {
+    throw new Error(
+      'Брендированные агентские отчёты (--brand-name, --brand-logo, --client-name) требуют подписанный лицензионный ключ RKN1 (--license-key или RKN_LICENSE_KEY). '
+      + `Для чистых CI-отчётов без ссылок используйте --white-label, а для лицензии Pro/Агентство (счёт ИП + ЭДО Контур.Диадок): ${SITE_PRICING_URL} (${BOT_CLI_URL}).`
+    );
+  }
   return opts;
 }
 
@@ -146,6 +180,18 @@ if (isMainModule()) {
     if (opts.version) {
       console.log(TOOL_VERSION);
       process.exit(0);
+    }
+    if (opts.verifyLicense) {
+      const info = describeLicense(opts.licenseKey);
+      console.log(JSON.stringify({
+        ...info,
+        ...(info.valid ? {} : {
+          pricingUrl: SITE_PRICING_URL,
+          migrationUrl: Q1_MIGRATION_URL,
+          telegramBot: BOT_CLI_URL,
+        }),
+      }, null, 2));
+      process.exit(info.valid ? 0 : 2);
     }
     if (opts.help || (!opts.urls.length && !opts.files.length && !opts.urlsFile && !opts.sitemap)) {
       console.log(HELP);

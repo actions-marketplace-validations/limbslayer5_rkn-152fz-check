@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -441,4 +442,67 @@ test('Параллельная запись даёт целый HTML и не п�
   await assert.rejects(runAction({ ...env, 'INPUT_REPORT-FILE': dir }));
   assert.equal(await readFile(report, 'utf8'), saved);
   assert.deepEqual((await readdir(dir)).sort(), ['report.html', 'store.html']);
+});
+
+test('Open-Core RKN1 gate ограничивает бесплатный батч 5 страницами, превью 2 правилами и открывает White-Label по ключу RKN1', async () => {
+  const { verifyLicenseKey, describeLicense, FREE_MAX_PAGES, FREE_FIX_PREVIEW_LIMIT } = await import('../src/license.mjs');
+  const { pageLimit } = await import('../src/batch.mjs');
+
+  assert.equal(pageLimit(), FREE_MAX_PAGES);
+  assert.throws(() => pageLimit('6'), /ограничена 5 страницами/);
+  assert.equal(pageLimit('100', { licensed: true }), 100);
+
+  const risk = analyzeHtml152Fz(RISKY_RU_HTML, { target: 'shop.html' });
+  assert.throws(
+    () => formatReport([risk], 'html', { brandName: 'Студия без ключа' }),
+    /лицензионный ключ RKN1/
+  );
+
+  // Бесплатный --suggest-fixes показывает не более 2 правил с подсказкой RKN1
+  const mdPreview = formatReport([risk], 'markdown', { suggestFixes: true });
+  const previewBlocks = mdPreview.match(/^До:/gm) || [];
+  assert.equal(previewBlocks.length, FREE_FIX_PREVIEW_LIMIT);
+  assert.match(mdPreview, /Показано 2 из \d+ примеров правил/);
+
+  // Текстовый отчёт показывает сводку рисков + блок Pro CI/CD RKN1
+  const txt = formatReport([risk], 'text');
+  assert.match(txt, /Оценка \d+\/100 \(Грейд [A-F]/);
+  assert.match(txt, /Pro CI\/CD \(ключ RKN1\)/);
+
+  // Подписанный ключ RKN1 открывает агентский бренд и полный набор примеров, а EFP1 отклоняется
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pubB64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const payloadB64 = Buffer.from(JSON.stringify({ tier: 'agency', org: 'Студия Маяк', exp: Math.floor(Date.now() / 1000) + 3600 }), 'utf8').toString('base64url');
+  const rknSig = crypto.sign(null, Buffer.from(`RKN1.${payloadB64}`, 'utf8'), privateKey).toString('base64url');
+  const efpSig = crypto.sign(null, Buffer.from(`EFP1.${payloadB64}`, 'utf8'), privateKey).toString('base64url');
+  const rknToken = `RKN1.${payloadB64}.${rknSig}`;
+  const efpToken = `EFP1.${payloadB64}.${efpSig}`;
+
+  assert.equal(verifyLicenseKey(rknToken, { publicKeySpkiB64: pubB64 }).valid, true);
+  assert.equal(verifyLicenseKey(efpToken, { publicKeySpkiB64: pubB64 }).valid, false);
+  assert.equal(describeLicense(rknToken, { publicKeySpkiB64: pubB64 }).capabilities.maxPages, 100);
+
+  const branded = formatReport([risk], 'html', {
+    brandName: 'Студия Маяк',
+    clientName: 'Магазин',
+    licenseKey: rknToken,
+    publicKeySpkiB64: pubB64,
+    suggestFixes: true,
+  });
+  assert.match(branded, /Студия Маяк/);
+  assert.doesNotMatch(branded, /audit152fz|14 900|1 990/i);
+  assert.ok((branded.match(/data-copy /g) || []).length > FREE_FIX_PREVIEW_LIMIT);
+
+  // CLI --verify-license возвращает код 2 на невалидный ключ
+  const cliBad = spawnSync(process.execPath, [cli, '--verify-license', 'RKN1.bad.key'], { encoding: 'utf8' });
+  assert.equal(cliBad.status, 2);
+  assert.match(cliBad.stdout, /audit152fz\.ru\/#pricing/);
+
+  // Бесплатный GitHub Action ограничивает многострочный url: лимитом 5 страниц
+  await assert.rejects(
+    runAction({
+      INPUT_URL: [1, 2, 3, 4, 5, 6].map((n) => `https://site${n}.example.ru/`).join('\n'),
+    }),
+    /ограничен 5 URL/
+  );
 });
